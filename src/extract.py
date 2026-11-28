@@ -103,15 +103,12 @@ PRODUCTS_REQUIRED_COLUMNS = [
 
 
 if __name__ == "__main__":
+    from quality import validate_customers, validate_orders, validate_products
+
     base = Path(__file__).parent.parent / "data" / "sample"
 
-    orders_df = extract_orders(str(base / "orders.csv"))
-    validate_schema(orders_df, ORDERS_REQUIRED_COLUMNS, "orders")
-
-    customers_df = extract_customers(str(base / "customers.csv"))
-    validate_schema(customers_df, CUSTOMERS_REQUIRED_COLUMNS, "customers")
-
-    products_df = extract_products(str(base / "products.csv"))
-    validate_schema(products_df, PRODUCTS_REQUIRED_COLUMNS, "products")
+    validate_orders(extract_orders(str(base / "orders.csv")))
+    validate_customers(extract_customers(str(base / "customers.csv")))
+    validate_products(extract_products(str(base / "products.csv")))
 
     print("All extractions completed successfully.")

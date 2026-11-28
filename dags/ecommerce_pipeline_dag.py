@@ -6,9 +6,10 @@ Airflow DAG for the E-Commerce ETL pipeline.
 Schedule: Daily at 6:00 AM UTC
 Flow:
     1. Extract: Pull raw data from source CSVs (or API in production)
-    2. Load:    Load raw data into PostgreSQL raw schema
-    3. Transform: Run dbt models (staging → marts)
-    4. Test:    Run dbt tests to validate data quality
+    2. Validate: Fail the task on schema, null, duplicate, or range errors
+    3. Load:    Load raw data into PostgreSQL raw schema
+    4. Transform: Run dbt models (staging → marts)
+    5. Test:    Run dbt tests to validate data quality
 """
 
 from datetime import datetime, timedelta
@@ -36,7 +37,7 @@ default_args = {
 with DAG(
     dag_id="ecommerce_pipeline",
     default_args=default_args,
-    description="Daily E-Commerce ETL: Extract → Load → dbt Transform → dbt Test",
+    description="Daily E-Commerce ETL: Extract → Validate → Load → dbt Transform → dbt Test",
     schedule_interval="0 6 * * *",   # Every day at 06:00 UTC
     start_date=days_ago(1),
     catchup=False,
@@ -47,10 +48,10 @@ with DAG(
     # TASK 1: Extract orders
     # ──────────────────────────────────────────────────
     def _extract_orders(**context):
-        from extract import extract_orders, validate_schema, ORDERS_REQUIRED_COLUMNS
+        from extract import extract_orders
+        from quality import validate_orders
         data_path = "/opt/airflow/data/sample/orders.csv"
-        df = extract_orders(data_path)
-        validate_schema(df, ORDERS_REQUIRED_COLUMNS, "orders")
+        df = validate_orders(extract_orders(data_path))
         context["ti"].xcom_push(key="orders_count", value=len(df))
         print(f"Extracted {len(df):,} orders.")
 
@@ -63,10 +64,10 @@ with DAG(
     # TASK 2: Extract customers
     # ──────────────────────────────────────────────────
     def _extract_customers(**context):
-        from extract import extract_customers, validate_schema, CUSTOMERS_REQUIRED_COLUMNS
+        from extract import extract_customers
+        from quality import validate_customers
         data_path = "/opt/airflow/data/sample/customers.csv"
-        df = extract_customers(data_path)
-        validate_schema(df, CUSTOMERS_REQUIRED_COLUMNS, "customers")
+        df = validate_customers(extract_customers(data_path))
         context["ti"].xcom_push(key="customers_count", value=len(df))
         print(f"Extracted {len(df):,} customers.")
 
@@ -79,10 +80,10 @@ with DAG(
     # TASK 3: Extract products
     # ──────────────────────────────────────────────────
     def _extract_products(**context):
-        from extract import extract_products, validate_schema, PRODUCTS_REQUIRED_COLUMNS
+        from extract import extract_products
+        from quality import validate_products
         data_path = "/opt/airflow/data/sample/products.csv"
-        df = extract_products(data_path)
-        validate_schema(df, PRODUCTS_REQUIRED_COLUMNS, "products")
+        df = validate_products(extract_products(data_path))
         context["ti"].xcom_push(key="products_count", value=len(df))
         print(f"Extracted {len(df):,} products.")
 
@@ -97,19 +98,20 @@ with DAG(
     def _load_raw(**context):
         import pandas as pd
         from load import get_db_engine, ensure_schema_exists, load_to_raw
+        from quality import validate_customers, validate_orders, validate_products
 
         engine = get_db_engine()
         ensure_schema_exists(engine, "raw")
 
         tables = {
-            "orders":    "/opt/airflow/data/sample/orders.csv",
-            "customers": "/opt/airflow/data/sample/customers.csv",
-            "products":  "/opt/airflow/data/sample/products.csv",
+            "orders": ("/opt/airflow/data/sample/orders.csv", validate_orders),
+            "customers": ("/opt/airflow/data/sample/customers.csv", validate_customers),
+            "products": ("/opt/airflow/data/sample/products.csv", validate_products),
         }
 
         total_rows = 0
-        for table, path in tables.items():
-            df = pd.read_csv(path)
+        for table, (path, validate) in tables.items():
+            df = validate(pd.read_csv(path))
             rows = load_to_raw(df, table, engine, schema="raw", if_exists="replace")
             total_rows += rows
 

@@ -13,6 +13,9 @@ Raw Data (CSV/API)
   [Extract]  ──── Python (src/extract.py)
       │
       ▼
+  [Validate] ──── Python (src/quality.py)
+      │
+      ▼
   [Load]     ──── PostgreSQL (raw schema)
       │
       ▼
@@ -41,6 +44,9 @@ Raw Data (CSV/API)
 
 ```
 ecommerce-etl-pipeline/
+├── .github/
+│   └── workflows/
+│       └── tests.yml                # Runs pytest on push and pull request
 ├── dags/
 │   └── ecommerce_pipeline_dag.py   # Airflow DAG definition
 ├── dbt/
@@ -56,9 +62,11 @@ ecommerce-etl-pipeline/
 ├── src/
 │   ├── extract.py                   # Data extraction logic
 │   ├── load.py                      # Loading to PostgreSQL
+│   ├── quality.py                   # Schema, null, duplicate, and range checks
 │   └── utils.py                     # Helper functions
 ├── tests/
-│   └── test_pipeline.py             # Unit tests
+│   ├── test_pipeline.py             # Unit tests
+│   └── test_quality.py              # Data quality unit tests
 ├── data/sample/                     # Sample datasets
 ├── docker-compose.yml
 └── requirements.txt
@@ -121,13 +129,33 @@ dbt test
 
 ---
 
+## ✅ Data Quality
+
+`src/quality.py` checks each batch before it is loaded into the `raw` schema. A failure raises `DataQualityError` (a `ValueError`) and stops the Airflow task before those rows are written. dbt still cleans rows that pass these checks.
+
+| Check | Orders | Customers | Products |
+|-------|--------|-----------|----------|
+| Schema | required order columns | required customer columns, email contains `@` | required product columns |
+| Nulls | ids, order date, quantity, price, status | id, name, email, country, signup date | id, name, category, cost, price |
+| Duplicates | one row per `(order_id, product_id)` | one row per `customer_id` | one row per `product_id` |
+| Ranges | `quantity > 0`, `unit_price > 0`, order date not in the future, ship date on or after the order date | signup date not in the future | `unit_price > 0`, `unit_cost >= 0` |
+
+The extract and load tasks both call `validate_orders`, `validate_customers`, and `validate_products`.
+
 ## 🧪 Running Tests
 
-```bash
-# Python unit tests
-pytest tests/ -v
+Install the libraries the unit tests import, then run pytest from the repo root:
 
-# dbt data quality tests
+```bash
+pip install pandas==2.1.4 numpy==1.26.2 pytest==7.4.3
+pytest tests/ -v
+```
+
+That command covers schema validation and the data quality checks. GitHub Actions runs the same `pytest tests/ -v` command on every push to `main` and on every pull request (`.github/workflows/tests.yml`, Python 3.11).
+
+Warehouse tests still need a running Postgres and dbt profile:
+
+```bash
 cd dbt && dbt test
 ```
 
