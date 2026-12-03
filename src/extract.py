@@ -5,7 +5,6 @@ Handles data extraction from source systems (CSV files, APIs).
 In production, replace CSV reads with actual API/DB connectors.
 """
 
-import logging
 import pandas as pd
 from pathlib import Path
 from utils import get_logger

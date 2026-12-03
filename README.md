@@ -4,26 +4,52 @@ An end-to-end data engineering pipeline that ingests raw e-commerce data, transf
 
 ---
 
+## ⚡ Quick start
+
+Use Python 3.11 (Airflow 2.7 does not install on 3.12). From the repo root:
+
+```bash
+make install   # runtime deps + ruff
+make test      # unit tests
+make lint      # ruff on src/ and tests/
+make run       # extract and validate data/sample
+```
+
+The same unit tests run in a slim image that does not install Airflow or dbt:
+
+```bash
+docker build -t ecommerce-etl-pipeline .
+docker run --rm ecommerce-etl-pipeline
+```
+
+The full warehouse stack (Airflow, Postgres, Redis) is still `docker-compose up -d`, described below.
+
+---
+
 ## 🏗️ Architecture
 
+Airflow schedules the pipeline. Each run extracts the sample CSVs, loads the raw schema, then builds staging views and marts with dbt.
+
 ```
-Raw Data (CSV/API)
-      │
-      ▼
-  [Extract]  ──── Python (src/extract.py)
-      │
-      ▼
-  [Load]     ──── PostgreSQL (raw schema)
-      │
-      ▼
-  [Transform] ─── dbt (staging → marts)
-      │
-      ▼
-  [Orchestrate] ── Apache Airflow DAG
-      │
-      ▼
-  Analytics-Ready Tables (PostgreSQL - marts schema)
+Apache Airflow DAG (dags/ecommerce_pipeline_dag.py)
+        │
+        ▼
+Raw CSV / API
+        │
+        ▼
+Extract ──── src/extract.py  (schema checks)
+        │
+        ▼
+Load ─────── src/load.py ──► PostgreSQL raw schema
+        │
+        ▼
+Transform ── dbt staging views ──► dbt marts tables
+        │
+        ▼
+dbt tests ──► analytics-ready tables (marts schema)
 ```
+
+---
 
 ## 📦 Tech Stack
 
@@ -43,25 +69,33 @@ Raw Data (CSV/API)
 ecommerce-etl-pipeline/
 ├── dags/
 │   └── ecommerce_pipeline_dag.py   # Airflow DAG definition
+├── data/sample/                    # CSVs used by make run
+│   ├── orders.csv
+│   ├── customers.csv
+│   └── products.csv
 ├── dbt/
 │   ├── dbt_project.yml
 │   └── models/
-│       ├── staging/                 # Raw → cleaned staging models
+│       ├── staging/                # Raw → cleaned staging models
 │       │   ├── stg_orders.sql
-│       │   ├── stg_customers.sql
-│       │   └── stg_products.sql
-│       └── marts/                   # Business-ready fact/dim tables
+│       │   └── stg_customers.sql
+│       └── marts/                  # Business-ready fact/dim tables
 │           ├── fct_orders.sql
 │           └── dim_customers.sql
 ├── src/
-│   ├── extract.py                   # Data extraction logic
-│   ├── load.py                      # Loading to PostgreSQL
-│   └── utils.py                     # Helper functions
+│   ├── extract.py                  # Data extraction logic
+│   ├── load.py                     # Loading to PostgreSQL
+│   └── utils.py                    # Helper functions
 ├── tests/
-│   └── test_pipeline.py             # Unit tests
-├── data/sample/                     # Sample datasets
+│   └── test_pipeline.py            # Unit tests
 ├── docker-compose.yml
-└── requirements.txt
+├── Dockerfile                      # Slim image that runs pytest
+├── .dockerignore
+├── Makefile
+├── ruff.toml
+├── requirements.txt
+├── requirements-dev.txt            # ruff
+└── requirements-test.txt           # pandas + pytest for the image
 ```
 
 ---
@@ -70,7 +104,7 @@ ecommerce-etl-pipeline/
 
 ### Prerequisites
 - Docker & Docker Compose installed
-- Python 3.11+
+- Python 3.11
 
 ### 1. Clone the repository
 ```bash
@@ -124,10 +158,9 @@ dbt test
 ## 🧪 Running Tests
 
 ```bash
-# Python unit tests
-pytest tests/ -v
+make test
 
-# dbt data quality tests
+# dbt data quality tests (needs a warehouse)
 cd dbt && dbt test
 ```
 
